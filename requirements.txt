@@ -1,0 +1,11 @@
+# Decoding only (decode_capture.py / mirror_decode.py):
+cryptography>=41.0
+
+# Capturing from the Apple TV (atv_receiver.py / atv_mirror.py / atv_trigger.py):
+pyatv>=0.14
+srptools==1.0.1    # 1.0.1 required: the receiver-side SRP is broken on 2.x
+
+# The window app (gui.py) is drawn with HTML for a clean macOS-style look,
+# shown in a native window by pywebview (uses the built-in Windows WebView2).
+# Only needed for gui.py; record.py (console) works without it.
+pywebview>=5.0

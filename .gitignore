@@ -1,0 +1,31 @@
+# ─── Key material & per-session secrets — NEVER commit these ───────────────
+atv_creds.json          # long-term pairing with your Apple TV
+atv_secrets.json        # per-session decryption keys
+
+# ─── Captures / recordings / logs (yours, often large) ─────────────────────
+captures/
+screenshots/
+*.mp4
+*.h264
+*.m4a
+mirror_stream.bin
+audio_stream.bin
+audio_mdc.bin
+out.*
+atv_capture.txt
+
+# ─── Python ────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+build/
+dist/
+
+# ─── Editors / OS ───────────────────────────────────────────────────────────
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
