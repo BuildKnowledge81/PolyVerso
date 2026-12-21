@@ -1,0 +1,45 @@
+name: Windows build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+
+      - name: Test
+        run: cargo test --release
+
+      - name: Build PolyVerso.exe and polyverso-cli.exe
+        run: cargo build --release
+
+      - name: Smoke test the console .exe on a sample capture
+        shell: pwsh
+        run: |
+          $t = New-Item -ItemType Directory -Force smoke
+          Copy-Item target/release/polyverso-cli.exe $t
+          Copy-Item tests/fixtures/h264/mirror_stream.bin, tests/fixtures/h264/atv_secrets.json $t
+          & "$t/polyverso-cli.exe" decode
+          if ($LASTEXITCODE -ne 0) { throw "decode failed" }
+          $a = Get-FileHash "$t/out.h264"; $b = Get-FileHash tests/fixtures/h264/ref.h264
+          if ($a.Hash -ne $b.Hash) { throw "decoded output differs from the reference" }
+          "decode output matches the reference"
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $d = New-Item -ItemType Directory -Force dist/PolyVerso
+          Copy-Item target/release/PolyVerso.exe, target/release/polyverso-cli.exe, README.md, LICENSE $d
+          if (Test-Path target/release/WebView2Loader.dll) { Copy-Item target/release/WebView2Loader.dll $d }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PolyVerso-windows-x64
+          path: dist/PolyVerso

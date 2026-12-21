@@ -1,7 +1,16 @@
 # PolyVerso
 
-**Mirror your own Apple TV's screen to a Windows PC and record it — in pure
-Python.** No Mac, no jailbreak, no FairPlay key extraction, no capture card.
+**Mirror your own Apple TV's screen to a Windows PC and record it — as two small
+native Windows apps written in Rust.** No Mac, no jailbreak, no FairPlay key
+extraction, no capture card, no Python install.
+
+> **Status of the Rust version:** it is a full rewrite of the original Python
+> project (kept in [`python/`](python/)). It has been verified end to end against
+> a simulated Apple TV — pairing in both directions against pyatv's reference
+> code, the full reverse‑mirror handshake, and decoded video that is
+> frame‑for‑frame identical to the Python decoder's — but it **has not yet been
+> tested on a real Apple TV**. If something fails on your hardware, the
+> `atv_capture.txt` log next to the app shows where.
 
 > **Video works great; audio is not working yet.** The audio *decryption* has
 > been figured out, but enabling it currently makes the Apple TV drop the mirror
@@ -64,7 +73,7 @@ correct decode is provably correct.
 | 🔇 **Audio** | **Not working yet.** Decryption is solved, but it drops the mirror — see [Audio — not working yet](#audio--not-working-yet). |
 | 👁 **Live view** | Watch the TV on your PC (~0.2–0.4 s behind) *while* recording. |
 | 📸 **Screenshots** | One‑click PNG of the current frame while recording. |
-| 🪟 **Native GUI** | A clean window (`gui.bat`) *and* a console version (`record.bat`). |
+| 🪟 **Native apps** | A clean window (`PolyVerso.exe`) *and* a console version (`polyverso-cli.exe`). |
 | ⏱ **True timing** | Frame rate is read from the stream's NTP timestamps, so playback speed is correct. |
 
 ---
@@ -80,7 +89,7 @@ correct decode is provably correct.
 ```
    WINDOWS PC (PolyVerso)                              APPLE TV
    ────────────────────                              ────────
- 1 │ mDNS: "any Apple TVs?"  ───────────────────▶   discover (pyatv/zeroconf)
+ 1 │ mDNS: "any Apple TVs?"  ───────────────────▶   discover (mDNS)          
    │ ◀───────────  "Living Room @ 192.168.x.x"
  2 │ pair-setup (PIN, first time) + pair-verify ◀▶  PAIRING → X25519 shared secret
    │ fp-setup (FairPlay)                        ◀▶  encryption ON
@@ -98,85 +107,98 @@ correct decode is provably correct.
  8 │ ffmpeg mux → captures\Recording_*.mp4
 ```
 
-The receiver side (answering `/info`, `SETUP`, `RECORD`, serving as a trusted
-AirPlay endpoint) is handled through **pyatv**; the capture, key derivation and
-decryption are this project's own code (`atv_receiver.py`, `mirror_decode.py`,
-`audio_decode.py`).
+Everything — discovery, HAP pairing (SRP‑6a, Ed25519, X25519), the encrypted
+RTSP control channel, the receiver, key derivation and decryption — is this
+project's own Rust code (see [Project layout](#project-layout)).
 
 ---
 
-## Dependencies — and why each one is needed
+## Dependencies
 
-Install the Python ones with `setup.bat` (or `pip install -r requirements.txt`).
+**To run it:** nothing to install except, optionally, **ffmpeg**.
 
-| Dependency | Kind | Why it's required |
+| | Needed for | |
 |---|---|---|
-| **cryptography** | pip | The crypto core. Provides `X25519` (pair‑verify key exchange), `HKDF‑SHA512` (per‑stream key derivation) and `ChaCha20‑Poly1305` (the AEAD that decrypts **both** video and audio). Everything else is plumbing around this. |
-| **pyatv** | pip | The AirPlay‑2 / HAP protocol stack. Handles **mDNS discovery**, the **pair‑setup/pair‑verify** handshake, the **encrypted RTSP control session**, and the **receiver‑side server auth** that makes the Apple TV trust the PC as a receiver. Re‑implementing this would be thousands of lines; pyatv does it. |
-| **srptools == 1.0.1** | pip | SRP6a (Secure Remote Password) for the PIN pairing exchange. **Pinned to 1.0.1 on purpose** — pyatv's pairing breaks with srptools 2.x (incompatible API change). Without it, pairing fails with an SRP error. |
-| **pywebview** | pip | Renders the GUI (`ui.html`) in a native desktop window using the OS web view (WebView2 on Windows). **Only the window GUI needs it** — the console `record.py` runs without it. |
-| **ffmpeg / ffplay** | external (not pip) | Muxes the decrypted elementary stream into a seekable `.mp4`, transcodes the mirror's **AAC‑ELD** audio to standard **AAC**, renders **screenshots**, and powers the **live‑view** window (`ffplay`). *Optional but strongly recommended* — without it you still get a raw `out.h264` that plays in VLC. Install: `winget install Gyan.FFmpeg`. |
+| **ffmpeg / ffplay** | `.mp4` output, screenshots, live view, audio | *Optional but strongly recommended.* Without it you still get a raw `.h264` that plays in VLC. Install with `winget install Gyan.FFmpeg`, or drop `ffmpeg.exe`/`ffplay.exe` next to `PolyVerso.exe`. |
+| **WebView2 Runtime** | the window app | Already part of Windows 10/11 (it's what Edge uses). The console app doesn't need it. |
 
-**Standard‑library only** (no install): `asyncio`, `socket`, `struct`,
-`hashlib`/`hmac`, `plistlib`, `json`, `pathlib` — used for the event loop, the raw
-TCP/UDP sockets, binary packet parsing, the HKDF, and the AirPlay binary‑plist
-messages.
+**To build it:** the Rust toolchain. The main crates, and why:
+
+| Crate | Why |
+|---|---|
+| `chacha20poly1305`, `hkdf`, `sha2`, `hmac` | The crypto core: ChaCha20‑Poly1305 decrypts video, audio and the control channel; HKDF‑SHA512 derives every key. |
+| `x25519-dalek`, `ed25519-dalek`, `num-bigint` | HAP pairing: X25519 key exchange, Ed25519 signatures, and SRP‑6a big‑number math (PIN pairing). |
+| `tokio`, `socket2` | Networking: the receiver, the stream channels, NTP timing. |
+| `mdns-sd` | Finding Apple TVs on your network. |
+| `plist`, `serde_json` | AirPlay's binary‑plist messages; the saved pairing and session files. |
+| `wry`, `tao` | The window app: shows `assets/ui.html` in a native WebView2 window. |
 
 ---
 
 ## Setup
 
-Requires **Python 3.11+** and Windows 10/11.
+Requires Windows 10/11.
+
+**Download:** grab `PolyVerso-windows-x64` from the latest run of the
+[Windows build](https://github.com/BuildKnowledge81/PolyVerso/actions/workflows/windows.yml)
+workflow (you must be signed in to GitHub), unzip it anywhere, and
+(recommended) install ffmpeg:
 
 ```bash
-# 1. clone
+winget install Gyan.FFmpeg      # then open a NEW terminal
+```
+
+**Or build it yourself** (needs [Rust](https://rustup.rs)):
+
+```bash
 git clone https://github.com/BuildKnowledge81/PolyVerso.git
 cd PolyVerso
-
-# 2. install Python deps
-#    Windows: double-click setup.bat   — or:
-pip install -r requirements.txt
-
-# 3. (recommended) install ffmpeg for .mp4 / audio / live view / screenshots
-winget install Gyan.FFmpeg      # then open a NEW terminal
+cargo build --release           # -> target\release\PolyVerso.exe and polyverso-cli.exe
 ```
 
 ## Usage
 
-**Window (easiest):** double‑click **`gui.bat`** → **Scan** → pick your TV →
+**Window (easiest):** double‑click **`PolyVerso.exe`** → **Scan** → pick your TV →
 **Start Recording** → **Stop** → **Open video**. Toggles for **Live view**,
 **Audio** (experimental), a quality selector (4K / 1080p / 720p / 540p / 480p),
 and a **Screenshot** button.
 
-**Console:** double‑click **`record.bat`** (or `py record.py`) and follow the
-prompts.
+**Console:** run **`polyverso-cli.exe`** and follow the prompts. Other commands:
+
+```bash
+polyverso-cli pair 192.168.1.50      # pair by IP if scanning can't find the TV
+polyverso-cli record 192.168.1.50    # record from a TV you've already paired with
+polyverso-cli decode                 # re-decode a kept mirror_stream.bin + atv_secrets.json
+```
 
 - **First run pairs:** the **TV shows a 4‑digit PIN**, you type it on the PC.
-  Saved to `atv_creds.json`; you won't be asked again.
+  Saved to `atv_creds.json` next to the app; you won't be asked again. Pairings
+  made by the Python version keep working if you copy that file over.
 - If the Apple TV ever pops a code prompt during recording, type **`1111` on the
   TV**.
-- Recordings land in **`captures\Recording_YYYYMMDD_hhmmssAM.mp4`**. Screenshots
-  land in **`screenshots\Screenshot_*.png`**.
-
-**Decode an existing capture** (if you kept a `mirror_stream.bin` +
-`atv_secrets.json`): `py decode_capture.py`.
+- Recordings land in **`captures\Recording_YYYYMMDD_hhmmssAM.mp4`**, screenshots in
+  **`screenshots\Screenshot_*.png`**, both next to the app.
+- The first time, Windows Firewall may ask whether PolyVerso can use the network:
+  allow it on **private** networks, or the Apple TV can't connect back.
 
 ---
 
 ## Project layout
 
-| File | Role |
+| Path | Role |
 |---|---|
-| `gui.py` + `ui.html` + `gui.bat` | The desktop GUI (pywebview window; pull‑only bridge so it never freezes). |
-| `record.py` + `record.bat` | Console front‑end. |
-| `atv_trigger.py` | mDNS discovery + PIN pairing (the device appears as **PolyVerso**). |
-| `atv_mirror.py` | Builds and sends the APValeria `/command` that starts reverse mirroring. |
-| `atv_receiver.py` | The heart: runs the receiver, answers the TV's SETUP/RECORD, captures the streams, live‑decrypts, muxes. |
-| `mirror_decode.py` | **Verified video decoder** — HKDF + ChaCha20‑Poly1305, avcC/hvcC → Annex‑B, codec auto‑detect. |
-| `audio_decode.py` | **Audio decoder** — decrypts AAC‑ELD, parses RFC‑2198 redundancy, builds an MP4 audio track. |
-| `live_view.py` | Optional ffplay preview window. |
-| `decode_capture.py` | Offline re‑decode of a saved capture. |
-| `setup.bat` / `requirements.txt` | One‑time dependency install. |
+| `src/main.rs`, `src/gui.rs`, `assets/ui.html` | The window app (WebView2; pull‑only bridge so it never freezes). |
+| `src/bin/cli.rs` | The console app (`record` / `pair` / `decode`). |
+| `src/airplay.rs` | Discovery, PIN pairing, pair‑verify, and the APValeria `/command` that starts reverse mirroring (the device appears as **PolyVerso**). |
+| `src/pairing.rs` | HAP pairing in both roles: SRP‑6a, Ed25519, X25519. |
+| `src/rtsp.rs`, `src/crypto.rs` | RTSP messages, the encrypted control channel, TLV8, HKDF, ChaCha20‑Poly1305. |
+| `src/receiver.rs` | The heart: answers the TV's `/info`, `SETUP`, `RECORD`, opens the stream channels, captures and live‑decrypts. |
+| `src/session.rs` | One recording, from start to saved `.mp4`. |
+| `src/mirror_decode.rs` | **Video decoder** — HKDF + ChaCha20‑Poly1305, avcC/hvcC → Annex‑B, codec auto‑detect. |
+| `src/audio_decode.rs` | **Audio decoder** — AAC‑ELD decrypt, RFC‑2198 redundancy, minimal MP4 muxer. |
+| `src/live_view.rs`, `src/capture.rs` | Live ffplay preview; muxing, screenshots, saving to `captures\`. |
+| `tests/` | Decoder regression tests on synthetic captures (also run on Windows by CI). |
+| `python/` | The original Python version — the reference the Rust port was checked against. |
 
 **Runtime files (git‑ignored, never commit):** `atv_creds.json` (long‑term
 pairing — **key material**), `atv_secrets.json` (per‑session keys),
@@ -211,8 +233,10 @@ primary AAC‑ELD frame is wrapped into an MP4 and ffmpeg transcodes it to AAC. 
 part works; **keeping the stream alive does not** — see
 [Audio — not working yet](#audio--not-working-yet).
 
-Because it's an authenticated cipher, decoding is self‑checking — validated on a
-real capture (`ffprobe` confirms H.264 High @1080p, every frame authenticates).
+Because it's an authenticated cipher, decoding is self‑checking — the Python
+decoder was validated on a real capture (`ffprobe` confirms H.264 High @1080p,
+every frame authenticates), and the Rust decoder produces byte‑identical output
+to it.
 
 ---
 
@@ -248,7 +272,10 @@ it rebuffer. In order of impact:
 - **No Apple TVs found** — same Wi‑Fi/LAN? TV awake? Disable router "AP isolation".
 - **`ffmpeg not found` after installing** — open a **new** terminal (PATH updates
   only apply to new shells).
-- **Pairing fails / SRP error** — you need `srptools==1.0.1` (not 2.x).
+- **Apple TV never connects back** — allow PolyVerso through Windows Firewall
+  on private networks (TCP port 7101 must be reachable).
+- **Window app won't open** — install the Microsoft Edge WebView2 Runtime, or use
+  `polyverso-cli.exe`.
 - **`No frames authenticated`** — `atv_secrets.json` and `mirror_stream.bin` are
   from different sessions; re‑record so both come from one run.
 
@@ -261,16 +288,20 @@ it rebuffer. In order of impact:
 - [x] Native GUI, live view, screenshots
 - [x] Audio **decryption** figured out (AAC‑ELD → AAC) — *but not usable yet*
 - [ ] **Audio working end‑to‑end** — service the MediaDataControl channel so the mirror doesn't drop
-- [ ] Packaged `.exe` (no Python install)
+- [x] Native Windows `.exe` (Rust rewrite — no Python install)
+- [ ] Rust version confirmed on real Apple TV hardware
 - [ ] "Gentle" low‑bitrate mirror mode to reduce Wi‑Fi contention
 
 ---
 
 ## Built on / credits
 
-- [**pyatv**](https://github.com/postlund/pyatv) — the AirPlay‑2 / HAP stack doing
-  discovery, pairing and the receiver session.
-- [**cryptography**](https://cryptography.io) — X25519, HKDF, ChaCha20‑Poly1305.
+- [**pyatv**](https://github.com/postlund/pyatv) — the AirPlay‑2 / HAP stack the
+  original Python version was built on, and the reference the Rust pairing code
+  was tested against.
+- The [RustCrypto](https://github.com/RustCrypto) and
+  [dalek](https://github.com/dalek-cryptography) crates — ChaCha20‑Poly1305, HKDF,
+  X25519, Ed25519.
 - Protocol insight from the open reverse‑engineering community:
   [openairplay/airplay2‑receiver](https://github.com/openairplay/airplay2-receiver),
   [shairport‑sync](https://github.com/mikebrady/shairport-sync), and others.
@@ -280,7 +311,9 @@ it rebuffer. In order of impact:
 ## AI assistance
 
 PolyVerso was developed with the help of AI — Anthropic's **Claude** was used
-for parts of the code, the reverse‑engineering analysis and the documentation.
+for parts of the code, the reverse‑engineering analysis and the documentation,
+and wrote the Rust rewrite (ported from, and tested against, the original Python
+version).
 The project is maintained by **BuildKnowledge81**.
 
 ---
