@@ -33,3 +33,6 @@ Thumbs.db
 # ─── Rust ──────────────────────────────────────────────────────────────────
 /target/
 /dist/
+
+# Synthetic test captures (generated test pattern, throwaway keys) are fine to commit.
+!/tests/fixtures/**
