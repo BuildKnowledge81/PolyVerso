@@ -71,7 +71,7 @@ correct decode is provably correct.
 |---|---|
 | 🎥 **Video capture** | Live decrypt to `.mp4` — H.264 up to 1080p, **HEVC at 4K**. |
 | 🔇 **Audio** | **Not working yet.** Decryption is solved, but it drops the mirror — see [Audio — not working yet](#audio--not-working-yet). |
-| 👁 **Live view** | Watch the TV on your PC (~0.2–0.4 s behind) *while* recording. |
+| 👁 **Live view** | Watch the TV on your PC *while* recording — about one frame (~40 ms) behind PolyVerso's receiver in testing. |
 | 📸 **Screenshots** | One‑click PNG of the current frame while recording. |
 | 🪟 **Native apps** | A clean window (`PolyVerso.exe`) *and* a console version (`polyverso-cli.exe`). |
 | ⏱ **True timing** | Frame rate is read from the stream's NTP timestamps, so playback speed is correct. |

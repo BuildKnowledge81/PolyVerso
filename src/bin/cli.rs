@@ -32,7 +32,7 @@ fn usage() {
          Usage:\n  \
          polyverso-cli                      scan, pair (first time) and record\n  \
          polyverso-cli pair <tv-ip>         pair with a TV by its IP address (if scanning can't find it)\n  \
-         polyverso-cli record <tv-ip>       record from a TV you already paired with\n  \
+         polyverso-cli record <tv-ip> [--live] [--audio] [--quality 4k|1080p|720p|540p|480p]\n                                     record from a TV you already paired with\n  \
          polyverso-cli decode [capture] [secrets]\n                                     re-decode mirror_stream.bin + atv_secrets.json\n  \
          polyverso-cli --help",
         env!("CARGO_PKG_VERSION")
@@ -45,7 +45,7 @@ fn main() {
     let code = match args.first().map(String::as_str) {
         None => rt.block_on(interactive()),
         Some("pair") if args.len() >= 2 => rt.block_on(pair_by_ip(&args[1])),
-        Some("record") if args.len() >= 2 => rt.block_on(record_known(&args[1])),
+        Some("record") if args.len() >= 2 => rt.block_on(record_known(&args[1], &args[2..])),
         Some("decode") => {
             let here = app_dir();
             let cap = args.get(1).map(PathBuf::from).unwrap_or_else(|| here.join("mirror_stream.bin"));
@@ -179,9 +179,38 @@ async fn pair_by_ip(address: &str) -> i32 {
     }
 }
 
-async fn record_known(address: &str) -> i32 {
+async fn record_known(address: &str, flags: &[String]) -> i32 {
     match airplay::load_creds().get(address) {
-        Some(c) => record(address, &c.clone(), false).await,
+        Some(c) => {
+            let mut opts = SessionOptions::new(address, c);
+            let mut it = flags.iter();
+            while let Some(f) = it.next() {
+                match f.as_str() {
+                    "--live" => opts.live_view = true,
+                    "--audio" => opts.audio = true,
+                    "--quality" => {
+                        let q = it.next().map(|v| v.to_lowercase()).unwrap_or_default();
+                        let idx = match q.as_str() {
+                            "4k" | "2160p" => 0,
+                            "1080p" => 1,
+                            "720p" => 2,
+                            "540p" => 3,
+                            "480p" => 4,
+                            _ => {
+                                println!("Unknown quality '{q}' (use 4k, 1080p, 720p, 540p or 480p).");
+                                return 2;
+                            }
+                        };
+                        (opts.width, opts.height, opts.fps) = (QUALITY[idx].0, QUALITY[idx].1, QUALITY[idx].2);
+                    }
+                    other => {
+                        println!("Unknown option '{other}'.");
+                        return 2;
+                    }
+                }
+            }
+            record_with(opts).await
+        }
         None => {
             println!("No saved pairing for {address}. Run polyverso-cli with no arguments to scan and pair first.");
             1
@@ -212,6 +241,10 @@ async fn record(address: &str, creds: &str, ask_options: bool) -> i32 {
             println!("(audio is experimental: it may freeze/disconnect the mirror. Leave it off for a rock-solid video recording.)");
         }
     }
+    record_with(opts).await
+}
+
+async fn record_with(opts: SessionOptions) -> i32 {
     println!("\nStarting the recording session.");
     println!("  * If the Apple TV asks you to enter a code, type 1111 ON THE TV.");
     println!("  * Press Ctrl+C to stop recording.\n");

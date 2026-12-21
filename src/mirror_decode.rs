@@ -30,6 +30,8 @@ const NTP_RATE: f64 = 4294967296.0; // header timestamps are 1/2^32 s units
 /// A sink that wants every Annex-B unit as it is produced (the live view).
 pub trait Preview: Send {
     fn feed(&mut self, blob: &[u8]);
+    /// Called with the codec detected from each codec-config packet.
+    fn set_codec(&mut self, _codec: &'static str) {}
 }
 
 /// Derive the frame rate from header timestamps (median delta).
@@ -285,6 +287,9 @@ impl LiveMirrorDecoder {
             let (blob, codec) = config_to_annexb(payload);
             self.codec = codec;
             self.cfg_annexb = blob.clone();
+            if let Some(p) = self.preview.as_mut() {
+                p.set_codec(codec);
+            }
             self.write(&blob);
             if self.config_seen == 0 {
                 (self.log)(&format!("[decode] codec: {}", codec.to_uppercase()));
@@ -294,8 +299,24 @@ impl LiveMirrorDecoder {
             match open(&self.key, &nonce_counter(self.counter), payload, hdr) {
                 Ok(pt) => {
                     let blob = nalus_to_annexb(&pt);
-                    self.write(&blob);
-                    if annexb_has_keyframe(&blob, self.codec) {
+                    let keyframe = annexb_has_keyframe(&blob, self.codec);
+                    if let Some(out) = self.out.as_mut() {
+                        let _ = out.write_all(&blob);
+                    }
+                    if let Some(p) = self.preview.as_mut() {
+                        if keyframe && !self.cfg_annexb.is_empty() {
+                            // Repeat the parameter sets with every keyframe for
+                            // the live view (one unit, so the drop-oldest queue
+                            // can't separate them): it can always (re)start at
+                            // the next keyframe instead of waiting for the TV.
+                            let mut unit = self.cfg_annexb.clone();
+                            unit.extend_from_slice(&blob);
+                            p.feed(&unit);
+                        } else {
+                            p.feed(&blob);
+                        }
+                    }
+                    if keyframe {
                         self.gop = blob;
                     } else {
                         self.gop.extend_from_slice(&blob);
