@@ -55,6 +55,17 @@ pub fn line(msg: &str) {
     }
 }
 
+/// Log any panic (in any thread) to the transcript, so a failure in a
+/// background thread — invisible in the window app — still shows up.
+pub fn install_panic_hook() {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let thread = std::thread::current().name().unwrap_or("unnamed").to_string();
+        line(&format!("[error] internal error in thread '{thread}': {info}"));
+        default(info);
+    }));
+}
+
 #[macro_export]
 macro_rules! logln {
     ($($arg:tt)*) => { $crate::log::line(&format!($($arg)*)) };

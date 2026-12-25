@@ -13,6 +13,7 @@
 mod gui;
 
 fn main() {
+    polyverso::log::install_panic_hook();
     #[cfg(windows)]
     gui::run();
 

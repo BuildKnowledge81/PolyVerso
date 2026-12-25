@@ -32,7 +32,7 @@ fn usage() {
          Usage:\n  \
          polyverso-cli                      scan, pair (first time) and record\n  \
          polyverso-cli pair <tv-ip>         pair with a TV by its IP address (if scanning can't find it)\n  \
-         polyverso-cli record <tv-ip> [--live] [--audio] [--quality 4k|1080p|720p|540p|480p]\n                                     record from a TV you already paired with\n  \
+         polyverso-cli record <tv-ip> [--live] [--audio] [--quality 4k|1080p|720p|540p|480p] [--seconds N]\n                                     record from a TV you already paired with\n  \
          polyverso-cli decode [capture] [secrets]\n                                     re-decode mirror_stream.bin + atv_secrets.json\n  \
          polyverso-cli --help",
         env!("CARGO_PKG_VERSION")
@@ -41,6 +41,7 @@ fn usage() {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    polyverso::log::install_panic_hook();
     let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
     let code = match args.first().map(String::as_str) {
         None => rt.block_on(interactive()),
@@ -188,6 +189,13 @@ async fn record_known(address: &str, flags: &[String]) -> i32 {
                 match f.as_str() {
                     "--live" => opts.live_view = true,
                     "--audio" => opts.audio = true,
+                    "--seconds" => match it.next().and_then(|v| v.parse::<u64>().ok()) {
+                        Some(n) if n > 0 => opts.max_seconds = n,
+                        _ => {
+                            println!("--seconds needs a number of seconds.");
+                            return 2;
+                        }
+                    },
                     "--quality" => {
                         let q = it.next().map(|v| v.to_lowercase()).unwrap_or_default();
                         let idx = match q.as_str() {

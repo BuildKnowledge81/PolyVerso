@@ -1,0 +1,70 @@
+name: Windows end-to-end (fake Apple TV)
+
+# Runs a whole recording session on Windows against a fake Apple TV built on
+# pyatv, with the live window open, and keeps the log, a screenshot and the
+# measured live-view delay as artifacts.
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  e2e:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install test tools (pyatv, ffmpeg)
+        run: |
+          pip install pyatv==0.18.0 srptools==1.0.1
+          choco install ffmpeg -y --no-progress
+
+      - name: Build
+        run: cargo build --release --bin polyverso-cli
+
+      - name: Make a test capture
+        run: python tests/e2e/make_capture.py h264 e2e/cap
+
+      - name: Record from the fake Apple TV with the live view open
+        shell: pwsh
+        run: |
+          $run = (New-Item -ItemType Directory -Force e2e/run).FullName
+          Copy-Item target/release/polyverso-cli.exe $run
+          $env:FAKE_TV_PACED = "1"; $env:FAKE_TV_LOOPS = "8"; $env:FAKE_TV_VFR = "1"
+          $env:FAKE_TV_SENT = "$run/sent.json"; $env:FAKE_TV_TIMEOUT = "90"
+          $tv = Start-Process python -ArgumentList "tests/e2e/fake_tv.py e2e/cap $run/result.json" `
+                -RedirectStandardOutput "$run/tv.log" -RedirectStandardError "$run/tv.err" -PassThru -NoNewWindow
+          for ($i = 0; $i -lt 60 -and -not (Select-String -Quiet "listening" "$run/tv.log" -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
+          "1234" | & "$run/polyverso-cli.exe" pair 127.0.0.1 *> "$run/pair.log"
+          $env:POLYVERSO_LIVE_TRACE = "$run/trace.txt"
+          $rec = Start-Process "$run/polyverso-cli.exe" -ArgumentList "record 127.0.0.1 --live --seconds 30" `
+                 -RedirectStandardOutput "$run/rec.log" -RedirectStandardError "$run/rec.err" -PassThru -NoNewWindow
+          for ($i = 0; $i -lt 60; $i++) {
+            Start-Sleep 1
+            if ((Test-Path "$run/trace.txt") -and ((Get-Content "$run/trace.txt").Count -gt 60)) { break }
+          }
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("$run/screenshot.png")
+          $rec.WaitForExit(120000) | Out-Null
+          $tv.WaitForExit(60000) | Out-Null
+          "---- live view / errors / latency lines ----"
+          Select-String -Path "$run/atv_capture.txt" -Pattern "\[live\]|\[error\]|\[latency\]|Saved this" | ForEach-Object { $_.Line }
+          "---- fake TV checks ----"
+          Select-String -Path "$run/tv.log" -Pattern "PASS|FAIL" | ForEach-Object { $_.Line }
+          "---- measured live-view delay ----"
+          python tests/e2e/latency.py "$run/sent.json" "$run/trace.txt"
+          if (-not (Select-String -Quiet "live-view window opened" "$run/atv_capture.txt")) { throw "the live-view window did not open" }
+          if (-not (Test-Path "$run/trace.txt")) { throw "no live pictures were decoded" }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-e2e-results
+          path: e2e/run

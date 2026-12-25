@@ -110,7 +110,7 @@ impl LiveView {
         cmd.args(ffmpeg_args(codec))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+            .stderr(Stdio::piped());
         let mut child = match hidden_command(&mut cmd).spawn() {
             Ok(c) => c,
             Err(e) => {
@@ -118,7 +118,19 @@ impl LiveView {
                 return false;
             }
         };
-        let (stdin, stdout) = (child.stdin.take(), child.stdout.take());
+        let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
+        if let Some(err) = stderr {
+            // ffmpeg's own error messages (e.g. an option this version lacks).
+            thread::spawn(move || {
+                use std::io::BufRead;
+                for l in std::io::BufReader::new(err).lines().map_while(Result::ok) {
+                    if !l.trim().is_empty() {
+                        logln!("[live] ffmpeg: {l}");
+                    }
+                }
+            });
+        }
+        logln!("[live] decoding the live view with ffmpeg ({}).", codec.to_uppercase());
         let dec = Arc::new(Decoder {
             queue: Mutex::new(VecDeque::new()),
             ready: Condvar::new(),
@@ -138,8 +150,10 @@ impl LiveView {
         *self.decoder.lock().unwrap() = Some(dec);
         if !self.window_started.swap(true, Ordering::SeqCst) {
             let sh = self.shared.clone();
-            thread::spawn(move || window_loop(sh));
-            logln!("[live] live-view window opened. Watch the TV here; recording still saves. Close the window (or Stop) to end.");
+            let spawned = thread::Builder::new().name("live-window".into()).spawn(move || window_loop(sh));
+            if let Err(e) = spawned {
+                logln!("[live] couldn't start the live-view window: {e}");
+            }
         }
         true
     }
@@ -231,7 +245,12 @@ fn read_frames(out: ChildStdout, sh: Arc<Shared>) {
     let mut bytes = vec![0u8; W * H * 4];
     // Test hook: with POLYVERSO_LIVE_TRACE set, log when each picture is ready.
     let mut trace = std::env::var_os("POLYVERSO_LIVE_TRACE").and_then(|p| std::fs::File::create(p).ok());
+    let mut first = true;
     while reader.read_exact(&mut bytes).is_ok() {
+        if first {
+            logln!("[live] first live picture decoded.");
+            first = false;
+        }
         if let Some(t) = trace.as_mut() {
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
             let _ = writeln!(t, "{:.6}", now.as_secs_f64());
@@ -264,6 +283,7 @@ fn window_loop(sh: Arc<Shared>) {
         }
     };
     window.set_target_fps(0); // never sleep in update: show frames immediately
+    logln!("[live] live-view window opened ({W}x{H}). Watch the TV here; recording still saves. Close the window (or Stop) to end.");
     let mut shown = 0u64;
     let mut buf = vec![0u32; W * H];
     while window.is_open() && !sh.closed.load(Ordering::SeqCst) {
@@ -288,5 +308,7 @@ fn window_loop(sh: Arc<Shared>) {
             window.update(); // keep the window responsive
         }
     }
-    sh.closed.store(true, Ordering::SeqCst);
+    if !sh.closed.swap(true, Ordering::SeqCst) {
+        logln!("[live] live-view window closed (recording continues).");
+    }
 }
