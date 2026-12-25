@@ -72,6 +72,9 @@ pub struct RxState {
     last_t3: [u8; 8],
     last_t4: [u8; 8],
     timing_got: bool,
+    /// TV clock minus our clock, from the latest NTP timing reply (seconds).
+    clock_offset: Option<f64>,
+    delay_logged: Option<std::time::Instant>,
 }
 
 impl RxState {
@@ -100,6 +103,8 @@ impl RxState {
             last_t3: [0; 8],
             last_t4: [0; 8],
             timing_got: false,
+            clock_offset: None,
+            delay_logged: None,
         }
     }
 }
@@ -162,6 +167,35 @@ fn ntp_now() -> [u8; 8] {
     out[..4].copy_from_slice(&sec.to_be_bytes());
     out[4..].copy_from_slice(&frac.to_be_bytes());
     out
+}
+
+/// 8-byte NTP timestamp (big-endian seconds + fraction) as seconds.
+fn ntp_secs(b: &[u8; 8]) -> f64 {
+    let sec = u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as f64;
+    let frac = u32::from_be_bytes([b[4], b[5], b[6], b[7]]) as f64;
+    sec + frac / 4294967296.0
+}
+
+/// Every ~5 s, log how long after the TV captured a frame it reached this PC
+/// (Wi-Fi plus the TV's encoder). This is the part of any live-view delay
+/// PolyVerso cannot remove. Only logged when the timestamps are comparable.
+fn log_stream_delay(s: &mut RxState) {
+    let (Some(offset), Some(ts)) = (s.clock_offset, s.live_dec.as_ref().and_then(|d| d.last_ts)) else {
+        return;
+    };
+    if s.delay_logged.is_some_and(|t| t.elapsed() < Duration::from_secs(5)) {
+        return;
+    }
+    let captured_tv = ts as f64 / 4294967296.0; // NTP 32.32, TV clock
+    let now = ntp_secs(&ntp_now());
+    let delay = now - (captured_tv - offset);
+    s.delay_logged = Some(std::time::Instant::now());
+    if (-0.5..30.0).contains(&delay) {
+        logln!(
+            "[latency] frames reach this PC ~{:.0} ms after the Apple TV captured them (Wi-Fi + the TV's encoder)",
+            delay.max(0.0) * 1000.0
+        );
+    }
 }
 
 fn dump_info(label: &str, raw: &[u8]) {
@@ -655,6 +689,7 @@ fn start_timing(tv_ip: String, rport: u16, st: &St, shared: &Arc<Shared>) -> u16
                     let mut s = rst.lock().unwrap();
                     s.last_t4 = ntp_now();
                     s.last_t3.copy_from_slice(&buf[24..32]);
+                    s.clock_offset = Some(ntp_secs(&s.last_t3) - ntp_secs(&s.last_t4));
                     if !s.timing_got {
                         logln!("[TIMING] reply from TV ({n}B, type_t={}) -- timing is live", buf[1] & !0x80);
                         s.timing_got = true;
@@ -782,6 +817,7 @@ fn on_video(s: &mut RxState, data: &[u8], first: bool, shared: &Shared) {
         dump_secrets(s, shared);
     }
     live_decrypt(s, data, shared);
+    log_stream_delay(s);
     if s.video_bytes % 200_000 < data.len() as u64 {
         let n = s.live_dec.as_ref().map(|d| d.frames_ok).unwrap_or(0);
         logln!("[DATA] received ~{} bytes so far ({n} frames decrypted live)", s.video_bytes);

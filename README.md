@@ -71,7 +71,7 @@ correct decode is provably correct.
 |---|---|
 | 🎥 **Video capture** | Live decrypt to `.mp4` — H.264 up to 1080p, **HEVC at 4K**. |
 | 🔇 **Audio** | **Not working yet.** Decryption is solved, but it drops the mirror — see [Audio — not working yet](#audio--not-working-yet). |
-| 👁 **Live view** | Watch the TV on your PC *while* recording — about one frame (~40 ms) behind PolyVerso's receiver in testing. |
+| 👁 **Live view** | Watch the TV on your PC *while* recording. PolyVerso's own window shows each frame the moment it's decoded (~40 ms after it arrives in testing, with no drift). The log also reports how long frames take to get from the TV to your PC (`[latency]` lines). |
 | 📸 **Screenshots** | One‑click PNG of the current frame while recording. |
 | 🪟 **Native apps** | A clean window (`PolyVerso.exe`) *and* a console version (`polyverso-cli.exe`). |
 | ⏱ **True timing** | Frame rate is read from the stream's NTP timestamps, so playback speed is correct. |
@@ -119,7 +119,7 @@ project's own Rust code (see [Project layout](#project-layout)).
 
 | | Needed for | |
 |---|---|---|
-| **ffmpeg / ffplay** | `.mp4` output, screenshots, live view, audio | *Optional but strongly recommended.* Without it you still get a raw `.h264` that plays in VLC. Install with `winget install Gyan.FFmpeg`, or drop `ffmpeg.exe`/`ffplay.exe` next to `PolyVerso.exe`. |
+| **ffmpeg** | `.mp4` output, screenshots, live view, audio | *Optional but strongly recommended.* Without it you still get a raw `.h264` that plays in VLC. Install with `winget install Gyan.FFmpeg`, or drop `ffmpeg.exe` next to `PolyVerso.exe`. |
 | **WebView2 Runtime** | the window app | Already part of Windows 10/11 (it's what Edge uses). The console app doesn't need it. |
 
 **To build it:** the Rust toolchain. The main crates, and why:
@@ -196,7 +196,7 @@ polyverso-cli decode                 # re-decode a kept mirror_stream.bin + atv_
 | `src/session.rs` | One recording, from start to saved `.mp4`. |
 | `src/mirror_decode.rs` | **Video decoder** — HKDF + ChaCha20‑Poly1305, avcC/hvcC → Annex‑B, codec auto‑detect. |
 | `src/audio_decode.rs` | **Audio decoder** — AAC‑ELD decrypt, RFC‑2198 redundancy, minimal MP4 muxer. |
-| `src/live_view.rs`, `src/capture.rs` | Live ffplay preview; muxing, screenshots, saving to `captures\`. |
+| `src/live_view.rs`, `src/capture.rs` | Low-latency live window (ffmpeg decode → newest frame on screen); muxing, screenshots, saving to `captures\`. |
 | `tests/` | Decoder regression tests on synthetic captures (also run on Windows by CI). |
 | `python/` | The original Python version — the reference the Rust port was checked against. |
 
@@ -274,6 +274,10 @@ it rebuffer. In order of impact:
   only apply to new shells).
 - **Apple TV never connects back** — allow PolyVerso through Windows Firewall
   on private networks (TCP port 7101 must be reachable).
+- **Live view behind the TV** — look at the `[latency]` lines in `atv_capture.txt`:
+  they show how long frames take to reach the PC from the Apple TV (Wi‑Fi plus the
+  TV's encoder). PolyVerso adds only a frame or two on top. If those numbers are
+  high, use a lower quality or Ethernet (see Performance below).
 - **Window app won't open** — install the Microsoft Edge WebView2 Runtime, or use
   `polyverso-cli.exe`.
 - **`No frames authenticated`** — `atv_secrets.json` and `mirror_stream.bin` are

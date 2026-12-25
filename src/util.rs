@@ -17,7 +17,7 @@ pub fn app_file(name: &str) -> PathBuf {
     app_dir().join(name)
 }
 
-/// Find ffmpeg / ffplay: next to the .exe first, then on PATH.
+/// Find ffmpeg: next to the .exe first, then on PATH.
 pub fn which_tool(name: &str) -> Option<PathBuf> {
     let exe = if cfg!(windows) { format!("{name}.exe") } else { name.to_string() };
     let local = app_dir().join(&exe);

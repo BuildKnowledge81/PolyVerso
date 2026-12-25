@@ -230,7 +230,7 @@ async fn record(address: &str, creds: &str, ask_options: bool) -> i32 {
             "" | "y"
         );
         if opts.live_view {
-            println!("(a window will pop up showing the screen; recording saves regardless. Needs ffmpeg/ffplay installed.)");
+            println!("(a window will pop up showing the screen; recording saves regardless. Needs ffmpeg installed.)");
         }
         opts.audio = ask(
             "\nTry to capture AUDIO too? EXPERIMENTAL -- this can make the Apple TV drop the mirror after a few seconds. [y/N] ",

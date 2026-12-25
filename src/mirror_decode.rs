@@ -213,6 +213,8 @@ pub struct LiveMirrorDecoder {
     pub frames_ok: u64,
     pub frames_bad: u64,
     pub skipped: u64,
+    /// Capture timestamp (header bytes 8..16) of the newest video frame.
+    pub last_ts: Option<u64>,
     pub preview: Option<Box<dyn Preview>>,
     log: Box<dyn Fn(&str) + Send>,
 }
@@ -238,6 +240,7 @@ impl LiveMirrorDecoder {
             frames_ok: 0,
             frames_bad: 0,
             skipped: 0,
+            last_ts: None,
             preview,
             log,
         })
@@ -296,6 +299,7 @@ impl LiveMirrorDecoder {
             }
             self.config_seen += 1;
         } else if VIDEO_TYPES.contains(&ptype) {
+            self.last_ts = Some(u64::from_le_bytes(hdr[8..16].try_into().unwrap()));
             match open(&self.key, &nonce_counter(self.counter), payload, hdr) {
                 Ok(pt) => {
                     let blob = nalus_to_annexb(&pt);
@@ -304,17 +308,23 @@ impl LiveMirrorDecoder {
                         let _ = out.write_all(&blob);
                     }
                     if let Some(p) = self.preview.as_mut() {
-                        if keyframe && !self.cfg_annexb.is_empty() {
-                            // Repeat the parameter sets with every keyframe for
-                            // the live view (one unit, so the drop-oldest queue
-                            // can't separate them): it can always (re)start at
-                            // the next keyframe instead of waiting for the TV.
-                            let mut unit = self.cfg_annexb.clone();
-                            unit.extend_from_slice(&blob);
-                            p.feed(&unit);
-                        } else {
-                            p.feed(&blob);
+                        // For the live view only: repeat the parameter sets with
+                        // every keyframe (so it can always (re)start at the next
+                        // one), and end each frame with an access-unit delimiter
+                        // so the decoder outputs it at once instead of waiting
+                        // for the next frame to begin. One unit, so the queue
+                        // can never separate the pieces.
+                        let mut unit = Vec::with_capacity(blob.len() + self.cfg_annexb.len() + 8);
+                        if keyframe {
+                            unit.extend_from_slice(&self.cfg_annexb);
                         }
+                        unit.extend_from_slice(&blob);
+                        unit.extend_from_slice(if self.codec == "hevc" {
+                            crate::live_view::AUD_HEVC
+                        } else {
+                            crate::live_view::AUD_H264
+                        });
+                        p.feed(&unit);
                     }
                     if keyframe {
                         self.gop = blob;
