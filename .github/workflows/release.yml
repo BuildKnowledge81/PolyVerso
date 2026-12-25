@@ -1,0 +1,72 @@
+name: Release
+
+# Push a version tag (e.g. v0.2.0) to build the Windows zip and publish it as
+# a GitHub Release. The build is the same cross-compiled one used for testing
+# (x86_64-pc-windows-gnu, C++ runtime linked statically).
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to (re)build the release for, e.g. v0.2.0"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Install the Windows cross-compiler
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q mingw-w64
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add x86_64-pc-windows-gnu
+
+      - name: Test
+        run: cargo test --release
+
+      - name: Build PolyVerso.exe and polyverso-cli.exe
+        run: cargo build --release --target x86_64-pc-windows-gnu
+
+      - name: Package
+        run: |
+          d=dist/PolyVerso
+          mkdir -p "$d"
+          cp target/x86_64-pc-windows-gnu/release/PolyVerso.exe target/x86_64-pc-windows-gnu/release/polyverso-cli.exe README.md LICENSE "$d/"
+          # Microsoft's redistributable WebView2 loader, needed by the window app.
+          cp "$(ls -d ~/.cargo/registry/src/*/webview2-com-sys-*/x64 | tail -1)/WebView2Loader.dll" "$d/"
+          (cd dist && zip -qr PolyVerso-windows-x64.zip PolyVerso)
+          unzip -l dist/PolyVerso-windows-x64.zip
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          cat > notes.md <<'EOF'
+          **Download `PolyVerso-windows-x64.zip` below**, unzip it anywhere, and run:
+
+          - **`PolyVerso.exe`** — the window app (keep `WebView2Loader.dll` next to it)
+          - **`polyverso-cli.exe`** — the console version
+
+          Requires Windows 10/11. Optional but recommended: ffmpeg for `.mp4` files and
+          screenshots (`winget install Gyan.FFmpeg`). The first time, allow PolyVerso
+          through Windows Firewall on private networks so the Apple TV can connect back.
+
+          Windows may warn that the app is from an unknown publisher (it isn't code-signed):
+          choose **More info → Run anyway**.
+          EOF
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" dist/PolyVerso-windows-x64.zip --clobber
+          else
+            gh release create "$TAG" dist/PolyVerso-windows-x64.zip --title "PolyVerso $TAG" --notes-file notes.md
+          fi

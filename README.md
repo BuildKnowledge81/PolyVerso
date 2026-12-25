@@ -4,13 +4,11 @@
 native Windows apps written in Rust.** No Mac, no jailbreak, no FairPlay key
 extraction, no capture card, no Python install.
 
-> **Status of the Rust version:** it is a full rewrite of the original Python
-> project (kept in [`python/`](python/)). It has been verified end to end against
-> a simulated Apple TV — pairing in both directions against pyatv's reference
-> code, the full reverse‑mirror handshake, and decoded video that is
-> frame‑for‑frame identical to the Python decoder's — but it **has not yet been
-> tested on a real Apple TV**. If something fails on your hardware, the
-> `atv_capture.txt` log next to the app shows where.
+> **Status:** this is a full Rust rewrite of the original Python project (kept in
+> [`python/`](python/)). Recording and the live view have been confirmed on a real
+> Apple TV, and every build is also tested end to end on Windows against a
+> simulated Apple TV. If something fails on your hardware, the `atv_capture.txt`
+> log next to the app shows where.
 
 > **Video works great; audio is not working yet.** The audio *decryption* has
 > been figured out, but enabling it currently makes the Apple TV drop the mirror
@@ -140,10 +138,12 @@ project's own Rust code (see [Project layout](#project-layout)).
 
 Requires Windows 10/11.
 
-**Download:** grab `PolyVerso-windows-x64` from the latest run of the
-[Windows build](https://github.com/BuildKnowledge81/PolyVerso/actions/workflows/windows.yml)
-workflow (you must be signed in to GitHub), unzip it anywhere, and
-(recommended) install ffmpeg:
+**Download:** get **`PolyVerso-windows-x64.zip`** from the
+[latest release](https://github.com/BuildKnowledge81/PolyVerso/releases/latest),
+unzip it anywhere, and run `PolyVerso.exe` (keep `WebView2Loader.dll` next to it).
+Windows may say the app is from an unknown publisher, because it isn't
+code‑signed: choose **More info → Run anyway**. Recommended: install ffmpeg for
+`.mp4` files and screenshots:
 
 ```bash
 winget install Gyan.FFmpeg      # then open a NEW terminal
@@ -294,7 +294,8 @@ it rebuffer. In order of impact:
 - [x] Audio **decryption** figured out (AAC‑ELD → AAC) — *but not usable yet*
 - [ ] **Audio working end‑to‑end** — service the MediaDataControl channel so the mirror doesn't drop
 - [x] Native Windows `.exe` (Rust rewrite — no Python install)
-- [ ] Rust version confirmed on real Apple TV hardware
+- [x] Rust version confirmed on real Apple TV hardware (recording + live view)
+- [x] Low‑latency live view (in‑process H.264 decoding)
 - [ ] "Gentle" low‑bitrate mirror mode to reduce Wi‑Fi contention
 
 ---
