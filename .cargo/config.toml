@@ -1,2 +1,14 @@
+# Cross-compiling the Windows build from Linux (x86_64-pc-windows-gnu).
+# The C++ runtime that OpenH264 needs is linked statically, so the .exe
+# depends only on standard Windows system DLLs.
 [target.x86_64-pc-windows-gnu]
 linker = "x86_64-w64-mingw32-gcc"
+rustflags = [
+    "-C", "link-arg=-static-libgcc",
+    "-C", "link-arg=-Wl,-Bstatic", "-C", "link-arg=-lstdc++", "-C", "link-arg=-lgcc", "-C", "link-arg=-lgcc_eh",
+    "-C", "link-arg=-Wl,-Bdynamic",
+    "-C", "link-arg=-lmingw32", "-C", "link-arg=-lmingwex", "-C", "link-arg=-lmsvcrt", "-C", "link-arg=-lkernel32",
+]
+
+[env]
+CXXSTDLIB_x86_64_pc_windows_gnu = ""

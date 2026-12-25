@@ -73,6 +73,9 @@ pub async fn run_session(opts: SessionOptions, controls: Controls) -> Result<Opt
     // Optional live view. Above 1080p the TV mirrors in HEVC, so the live
     // demuxer must match or the window stays black while the file records.
     let live_view = if opts.live_view {
+        if opts.width >= 3840 {
+            logln!("[live] tip: at 4K the TV sends HEVC, which the live view decodes through ffmpeg and shows a little later. For the most responsive live view, record at 1080p or lower.");
+        }
         let lv = Arc::new(LiveView::new(opts.fps));
         if lv.start(if opts.width >= 3840 { "hevc" } else { "h264" }) {
             Some(lv)

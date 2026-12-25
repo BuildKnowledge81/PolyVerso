@@ -10,6 +10,9 @@ on:
 jobs:
   e2e:
     runs-on: windows-latest
+    env:
+      # Static C/C++ runtime: the .exe needs no Visual C++ redistributable.
+      RUSTFLAGS: -C target-feature=+crt-static
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -26,8 +29,12 @@ jobs:
       - name: Build
         run: cargo build --release --bin polyverso-cli
 
-      - name: Make a test capture
-        run: python tests/e2e/make_capture.py h264 e2e/cap
+      - name: Make a test capture (1080p, BT.709-tagged, like an HD Apple TV mirror)
+        shell: pwsh
+        run: |
+          $env:CAP_SRC = "testsrc2=size=1920x1080:rate=30"
+          $env:CAP_X264_ARGS = "-colorspace bt709 -color_primaries bt709 -color_trc bt709"
+          python tests/e2e/make_capture.py h264 e2e/cap
 
       - name: Record from the fake Apple TV with the live view open
         shell: pwsh

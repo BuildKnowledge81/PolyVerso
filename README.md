@@ -71,7 +71,7 @@ correct decode is provably correct.
 |---|---|
 | 🎥 **Video capture** | Live decrypt to `.mp4` — H.264 up to 1080p, **HEVC at 4K**. |
 | 🔇 **Audio** | **Not working yet.** Decryption is solved, but it drops the mirror — see [Audio — not working yet](#audio--not-working-yet). |
-| 👁 **Live view** | Watch the TV on your PC *while* recording. PolyVerso's own window shows each frame the moment it's decoded (~40 ms after it arrives in testing, with no drift). The log also reports how long frames take to get from the TV to your PC (`[latency]` lines). |
+| 👁 **Live view** | Watch the TV on your PC *while* recording. PolyVerso decodes H.264 itself and its own window shows each frame the moment it arrives (~15–20 ms in testing, no drift, and the newest frame shows even when the screen goes still). At 4K (HEVC) it goes through ffmpeg and is a little slower. The log reports how long frames take to get from the TV to your PC (`[latency]` lines). |
 | 📸 **Screenshots** | One‑click PNG of the current frame while recording. |
 | 🪟 **Native apps** | A clean window (`PolyVerso.exe`) *and* a console version (`polyverso-cli.exe`). |
 | ⏱ **True timing** | Frame rate is read from the stream's NTP timestamps, so playback speed is correct. |
@@ -132,6 +132,7 @@ project's own Rust code (see [Project layout](#project-layout)).
 | `mdns-sd` | Finding Apple TVs on your network. |
 | `plist`, `serde_json` | AirPlay's binary‑plist messages; the saved pairing and session files. |
 | `wry`, `tao` | The window app: shows `assets/ui.html` in a native WebView2 window. |
+| `openh264`, `minifb` | The live view: in-process H.264 decoding (Cisco's OpenH264, compiled in) and a lightweight window that shows the newest picture. |
 
 ---
 
@@ -196,8 +197,8 @@ polyverso-cli decode                 # re-decode a kept mirror_stream.bin + atv_
 | `src/session.rs` | One recording, from start to saved `.mp4`. |
 | `src/mirror_decode.rs` | **Video decoder** — HKDF + ChaCha20‑Poly1305, avcC/hvcC → Annex‑B, codec auto‑detect. |
 | `src/audio_decode.rs` | **Audio decoder** — AAC‑ELD decrypt, RFC‑2198 redundancy, minimal MP4 muxer. |
-| `src/live_view.rs`, `src/capture.rs` | Low-latency live window (ffmpeg decode → newest frame on screen); muxing, screenshots, saving to `captures\`. |
-| `tests/` | Decoder regression tests on synthetic captures (also run on Windows by CI). |
+| `src/live_view.rs`, `src/capture.rs` | Low-latency live window (OpenH264 in-process for H.264, ffmpeg for HEVC → newest frame on screen); muxing, screenshots, saving to `captures\`. |
+| `tests/` | Decoder regression tests on synthetic captures, plus `tests/e2e/` — a fake Apple TV (pyatv) used by the Windows end‑to‑end CI job. |
 | `python/` | The original Python version — the reference the Rust port was checked against. |
 
 **Runtime files (git‑ignored, never commit):** `atv_creds.json` (long‑term
@@ -303,6 +304,7 @@ it rebuffer. In order of impact:
 - [**pyatv**](https://github.com/postlund/pyatv) — the AirPlay‑2 / HAP stack the
   original Python version was built on, and the reference the Rust pairing code
   was tested against.
+- [**OpenH264**](https://github.com/cisco/openh264) (BSD‑2, by Cisco) — decodes the live view, compiled into the app.
 - The [RustCrypto](https://github.com/RustCrypto) and
   [dalek](https://github.com/dalek-cryptography) crates — ChaCha20‑Poly1305, HKDF,
   X25519, Ed25519.

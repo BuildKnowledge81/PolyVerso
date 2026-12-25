@@ -14,7 +14,7 @@ es = os.path.join(out, "src." + codec)
 enc = "libx264" if codec == "h264" else "libx265"
 subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i",
                 os.environ.get("CAP_SRC", "testsrc=size=320x240:rate=30"), "-t", "2", "-c:v", enc,
-                "-bf", "0", "-g", "15"] + (["-x265-params", "log-level=error"] if codec == "hevc" else [])
+                "-bf", "0", "-g", "15"] + os.environ.get("CAP_X264_ARGS", "").split() + (["-x265-params", "log-level=error"] if codec == "hevc" else [])
                + ["-f", codec, es], check=True)
 data = open(es, "rb").read()
 

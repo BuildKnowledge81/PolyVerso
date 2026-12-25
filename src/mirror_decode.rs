@@ -309,22 +309,16 @@ impl LiveMirrorDecoder {
                     }
                     if let Some(p) = self.preview.as_mut() {
                         // For the live view only: repeat the parameter sets with
-                        // every keyframe (so it can always (re)start at the next
-                        // one), and end each frame with an access-unit delimiter
-                        // so the decoder outputs it at once instead of waiting
-                        // for the next frame to begin. One unit, so the queue
-                        // can never separate the pieces.
-                        let mut unit = Vec::with_capacity(blob.len() + self.cfg_annexb.len() + 8);
+                        // every keyframe, so it can always (re)start at the next
+                        // one. One unit, so the queue can't separate the pieces.
                         if keyframe {
+                            let mut unit = Vec::with_capacity(blob.len() + self.cfg_annexb.len());
                             unit.extend_from_slice(&self.cfg_annexb);
-                        }
-                        unit.extend_from_slice(&blob);
-                        unit.extend_from_slice(if self.codec == "hevc" {
-                            crate::live_view::AUD_HEVC
+                            unit.extend_from_slice(&blob);
+                            p.feed(&unit);
                         } else {
-                            crate::live_view::AUD_H264
-                        });
-                        p.feed(&unit);
+                            p.feed(&blob);
+                        }
                     }
                     if keyframe {
                         self.gop = blob;
